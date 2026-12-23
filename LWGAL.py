@@ -223,7 +223,7 @@ class LWGAL():
             # Compare successive values of the implemented objective function.
             delta_old = np.linalg.norm(r_old, ord=2) ** 2 + self.lamd * norm_old
             delta = np.linalg.norm(r, ord=2) ** 2 + self.lamd * norm
-            if abs(delta_old - delta) < self.tol or it >= self.max_iter:
+            if abs(delta_old - delta) < self.tol or it > self.max_iter:
                 break
             else:
                 r_old, norm_old = r, norm
