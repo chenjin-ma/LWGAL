@@ -1,7 +1,7 @@
 #!/usr/bin/env python 
 # -*- coding: utf-8 -*-
 """
-Created on 2025/11/5 9:43
+Created on 2026/12/15 19:21
 @Author  : Tengdi Zheng
 @File    : generated_data.py
 """
@@ -101,7 +101,7 @@ def get_C_cov_Band(dim):
 
 def get_mean(dim):
     """
-    Generate mean vector.
+    Construct a zero mean vector for multivariate normal covariates.
 
     Parameters
     ----------
@@ -110,19 +110,19 @@ def get_mean(dim):
 
     Returns
     -------
-    :returns:  ndarray of shape (1, n_features)
-        Mean vector.
+    :returns: ndarray of shape (dim,)
+        Zero mean vector.
     """
     return np.zeros(dim)
 
-def get_one_data(n,pc,pg,pindex,low_signal, high_signal, correlation_structure):
+def get_one_data(n,pc,pg,pindex,low_signal, high_signal, correlation_structure, sigma=0.1):
     """
-    Generate a dataset.
+    Generate one dataset.
 
     Parameters
     ----------
     n : a constant
-        The average sample size in each dataset.
+        The sample size of this dataset.
 
     pc : a const
         The number of C covariates.
@@ -142,20 +142,25 @@ def get_one_data(n,pc,pg,pindex,low_signal, high_signal, correlation_structure):
     correlation_structure : a string
         Indicate the correlation structure of covariates
 
+    sigma : float, default=0.1
+        Standard deviation of Gaussian log-time errors.
+
     Returns
     -------
-    :returns:  ndarray of shape (1, n_features)
-        Mean vector.
+    :returns: X, Y, beta
+        X contains clinical and gene covariates followed by an intercept
+        column. Y has columns (event indicator, generated duration). beta
+        contains the true coefficients followed by the intercept.
     """
-    if correlation_structure == 'auto-regressive':
-        Cvar = np.random.multivariate_normal(get_mean(pc), get_C_cov_AR(pc), n, 'raise')  # generate multivariate normal outpatient variables
-        Gvar = np.random.multivariate_normal(get_mean(pg), get_G_cov_AR(pg), n, 'raise')  # generate multivariate normal genetic data
-    elif correlation_structure == 'banded':
-        Cvar = np.random.multivariate_normal(get_mean(pc), get_C_cov_Band(pc), n, 'raise')  # generate multivariate normal outpatient variables
-        Gvar = np.random.multivariate_normal(get_mean(pg), get_G_cov_Band(pg), n, 'raise')  # generate multivariate normal genetic data
+    if correlation_structure in ('auto-regressive', 'AR'):
+        Cvar = np.random.multivariate_normal(get_mean(pc), get_C_cov_AR(pc), n, 'raise')
+        Gvar = np.random.multivariate_normal(get_mean(pg), get_G_cov_AR(pg), n, 'raise')
+    elif correlation_structure in ('banded', 'Band'):
+        Cvar = np.random.multivariate_normal(get_mean(pc), get_C_cov_Band(pc), n, 'raise')
+        Gvar = np.random.multivariate_normal(get_mean(pg), get_G_cov_Band(pg), n, 'raise')
     else:
         warnings.warn(
-            "Please using the correct correlation_structure: ['auto-regressive', 'banded']"
+            "Please using the correct correlation_structure: ['AR', 'Band', 'auto-regressive', 'banded']"
             "correlation_structure",
             stacklevel=2,
         )
@@ -170,17 +175,17 @@ def get_one_data(n,pc,pg,pindex,low_signal, high_signal, correlation_structure):
         if index[i] == 1:
             beta[i] = random.uniform(low_signal, high_signal)
 
-    log_duration = X.dot(beta) + np.random.normal(0, 0.1, size=X.shape[0])  # generate survival data using the logarithmic AFT model
-    log_censoring_times = np.random.uniform(0, np.max(log_duration), size=X.shape[0])
-    duration, censoring_times = np.exp(log_duration), np.exp(log_censoring_times)
+    log_duration = X.dot(beta) + np.random.normal(0, sigma, size=X.shape[0])
+    duration = np.exp(log_duration)
+    censoring_times = np.random.uniform(np.quantile(duration, 0.1), np.quantile(duration, 0.97), size=X.shape[0])
 
     observed_duration = np.minimum(duration, censoring_times)
     event_observed = (observed_duration == duration).astype(int)
-    Y = np.vstack((event_observed, duration)).T
+    Y = np.vstack((event_observed, observed_duration)).T
     return X, Y, beta
 
 
-def simulation_data(n, ns, wm, sm, pc, pg, indp, low_signal_a, low_signal_b, high_signal_a, high_signal_b, relationship_structure, correlation_structure):
+def simulation_data(n, ns, wm, sm, pc, pg, indp, low_signal_a, low_signal_b, high_signal_a, high_signal_b, relationship_structure, correlation_structure, sigma=0.1):
     """
     Generate simulated data.
 
@@ -210,13 +215,13 @@ def simulation_data(n, ns, wm, sm, pc, pg, indp, low_signal_a, low_signal_b, hig
     low_signal_a : a const
         The lower bound of uniform distribution of weak signal level.
 
-    low_signal_a : a const
+    low_signal_b : a const
         The upper bound of uniform distribution of weak signal level.
 
     high_signal_a : a const
         The lower bound of uniform distribution of strong signal level.
 
-    high_signal_a : a const
+    high_signal_b : a const
         The upper bound of uniform distribution of strong signal level.
 
     relationship_structure : a string
@@ -225,9 +230,15 @@ def simulation_data(n, ns, wm, sm, pc, pg, indp, low_signal_a, low_signal_b, hig
     correlation_structure : a string
         Indicate the correlation structure of covariates.
 
+    sigma : float, default=0.1
+        Standard deviation of Gaussian log-time errors in every dataset.
+
     Returns
     -------
-    :returns:  the entire simulated data
+    :returns: data_total, beta, threshold, N
+        Labeled DataFrame sorted by time; true coefficient matrix of shape
+        (M, pc + pg + 1); coefficient threshold; and initially drawn sample
+        sizes.
     """
     simdat, simdat1, simdat2 = [], [], []
     beta, bet1, bet2 = [], [], []
@@ -236,43 +247,44 @@ def simulation_data(n, ns, wm, sm, pc, pg, indp, low_signal_a, low_signal_b, hig
     pindex = random.sample(range(pc, pc + pg), indp)
     if relationship_structure == 'R1':
         for loc in range(wm):
-            x1, y1, beta1 = get_one_data(N[loc], pc, pg, pindex, (1 + 2 * loc / l) * low_signal_a,
-                                         (1 + 2 * loc / l) * low_signal_b, correlation_structure)
-            data = np.hstack((x1[:, :-1], y1))
-            simdat.append(data)
-            beta.append(beta1)
-
-        for loc in range(sm):
-            x2, y2, beta2 = get_one_data(N[loc], pc, pg, pindex, (1 + 2 * loc / l) * high_signal_a,
-                                         (1 + 2 * loc / l) * high_signal_b, correlation_structure)
-            data = np.hstack((x2[:, :-1], y2))
-            simdat.append(data)
-            beta.append(beta2)
-    elif relationship_structure == 'R2':
-        for loc in range(wm):
             x1, y1, beta1 = get_one_data(N[loc], pc, pg, pindex,
                                          (1 - 2 * loc / l) * low_signal_a + (2 * loc / l) * high_signal_a,
-                                         (1 - 2 * loc / l) * low_signal_b + (2 * loc / l) * high_signal_b, correlation_structure)
+                                         (1 - 2 * loc / l) * low_signal_b + (2 * loc / l) * high_signal_b,
+                                         correlation_structure, sigma)
             data1 = np.hstack((x1[:, :-1], y1))
             simdat1.append(data1)
             bet1.append(beta1)
 
         for loc in range(sm):
-            x2, y2, beta2 = get_one_data(N[loc], pc, pg, pindex,
+            x2, y2, beta2 = get_one_data(N[wm + loc], pc, pg, pindex,
                                          (1 - 2 * loc / l) * low_signal_a + (2 * loc / l) * high_signal_a,
-                                         (1 - 2 * loc / l) * low_signal_b + (2 * loc / l) * high_signal_b, correlation_structure)
+                                         (1 - 2 * loc / l) * low_signal_b + (2 * loc / l) * high_signal_b,
+                                         correlation_structure, sigma)
             data2 = np.hstack((x2[:, :-1], y2))
             simdat2.insert(0, data2)
             bet2.insert(0, beta2)
         simdat = simdat1 + simdat2
         beta = bet1 + bet2
+    elif relationship_structure == 'R2':
+        for loc in range(wm):
+            x1, y1, beta1 = get_one_data(N[loc], pc, pg, pindex, (1 + 2 * loc / l) * low_signal_a,
+                                         (1 + 2 * loc / l) * low_signal_b, correlation_structure, sigma)
+            data = np.hstack((x1[:, :-1], y1))
+            simdat.append(data)
+            beta.append(beta1)
+
+        for loc in range(sm):
+            x2, y2, beta2 = get_one_data(N[wm + loc], pc, pg, pindex, (1 + 2 * loc / l) * high_signal_a,
+                                         (1 + 2 * loc / l) * high_signal_b, correlation_structure, sigma)
+            data = np.hstack((x2[:, :-1], y2))
+            simdat.append(data)
+            beta.append(beta2)
     else:
         warnings.warn(
             "Please using the correct relationship structure: ['R1', 'R2']"
             "relationship_structure",
             stacklevel=2,
         )
-
 
     threshold = np.unique(beta)[1] if len(np.unique(beta)) > 1 else np.unique(beta)[0]
     threshold = threshold / 3

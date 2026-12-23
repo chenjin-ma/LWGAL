@@ -1,7 +1,7 @@
 #!/usr/bin/env python 
 # -*- coding: utf-8 -*-
 """
-Created on 2025/9/16 9:58
+Created on 2026/12/15 19:49
 @Author  : Tengdi Zheng
 @File    : LWGAL.py
 """
@@ -15,20 +15,20 @@ from util import Kaplan_Meier_weight
 
 def Muti_weight(X, y):
     """
-    Obtain the sample weights of different datasets.
+    Compute dataset-specific Kaplan–Meier (KM) weights.
 
     Parameter
     ----------------
     X : ndarray of shape (n_samples, n_features + 1 (dataset label))
         Data.
 
-    y : ndarray of shape (n_samples, 2 (survival time, event indicator))
+    y : ndarray of shape (n_samples, 2)  # event indicator, survival time
         Target.
 
     Returns
     ---------------
-    :returns: ndarray of (n_samples, n_samples)
-        KM Weighted matrix.
+    :returns: ndarray of shape (n_samples,)
+        KM weight for each input observation.
     """
     weight = np.ones_like(y[:, 0])
     cancer_name = np.unique(X[:, 0])
@@ -51,12 +51,13 @@ class LWGAL():
             threshold=False
     ):
         '''
-        The proposed locally weighted group AFT-lasso (LWGAL) method.
+        The proposed locally weighted group AFT-Lasso (LWGAL) method.
         :param lamd: regularization parameter lambda
-        :param tol: early stopping tol
-        :param max_iter: maximum iterations s_max
-        :param verbose: output result or not
-        :param threshold: compressibility factor
+        :param tol: absolute change tolerance for the objective function
+        :param max_iter: maximum iteration setting
+        :param verbose: whether to print iteration progress
+        :param random_state: retained for interface compatibility; not used in the solver
+        :param threshold: optional coefficient threshold;
         '''
         self.lamd = lamd
         self.tol = tol
@@ -67,29 +68,30 @@ class LWGAL():
 
     def Diagonal_matrix_construction(self, X, y, Aerfa, datasets):
         """
-        Data conversion.
+        Construct the product-weighted block-diagonal design.
 
         Parameters
         ----------
         X : ndarray of shape (n_samples, n_features + 1 (dataset label))
             Data.
 
-        y : ndarray of shape (n_samples, 2 (survival time, event indicator))
+        y : ndarray of shape (n_samples, 2)  # event indicator, survival time
             Target.
 
-        Aerfa : ndarray of shape (n_datasets, n_datasets)
-            weight matrix.
+        Aerfa : pandas.DataFrame of shape (M, M)
+            Kernel weight matrix; rows are source datasets and columns are
+            target datasets, with matching dataset labels.
 
-        datasets : ndarray of shape (n_dataset, 1)
-            the sample size of each dataset.
+        datasets : pandas.Series of length M
+            Dataset sample counts; the number of entries determines M.
 
         Returns
         -------------
-        :returns: the transformed data X, X_b, y
+        :returns: X_total, X_b_total, y_total, dense_sample_size.
         """
 
         X_total, X_b_total, y_total = np.array([0]), np.array([0]), np.array([0]).reshape(-1, 1)
-        KMw = Muti_weight(X, y)  # obtain the individual weights corresponding to each dataset
+        KMw = Muti_weight(X, y)
         dense_sample_size = []
         for loc in range(len(datasets)):
             aerfa = Aerfa.iloc[:, loc]
@@ -99,7 +101,7 @@ class LWGAL():
                     if X[i][0] == aerfa.index[j]:
                         w.append(aerfa[aerfa.index[j]])
             aer = np.matrix(w).reshape(-1, 1)
-            aer = np.multiply(aer, KMw.reshape(-1,1))   # two types of weighting: AFT weighting and correlation coefficient matrix weighting
+            aer = np.multiply(aer, KMw.reshape(-1,1))   # two types of weighting: AFT weighting and relationship matrix weighting
             # aer = aer * (X.shape[0] / np.sum(aer))  # a weighted operation corresponding to the sklearn library
             aer = np.power(aer, 0.5)
             XX, XX_b, yy = np.matrix(X[:, 1:]).astype(np.float64), np.matrix(np.ones(X[:, 1:].shape[0])).reshape(-1, 1), np.log(np.matrix(y[:, 1])).reshape(-1, 1)
@@ -118,8 +120,8 @@ class LWGAL():
 
         Parameters
         ----------------
-        datasets : ndarray of shape (n_dataset, 1)
-            The sample size of each dataset.
+        datasets : pandas.Series of length M
+            Dataset sample counts.
 
         p : a const
             Number of covariates.
@@ -137,18 +139,19 @@ class LWGAL():
 
     def model(self, X, X_b, y, dense_sample_size, group_id, p, M):
         """
-        Fit model with block coordinate descent.
+        Fit the proposed LWGAL method by block coordinate descent.
 
         Parameters
         ----------
-        X : ndarray of shape (n_samples, n_features + 1 (dataset label))
-            Data.
+        X : ndarray of shape (N_eff, M * p)
+            Product-weighted block-diagonal covariate design.
 
-        X_b : ndarray of (n_samples, )
-            Data_0.
+        X_b : ndarray of shape (N_eff, M)
+            Product-weighted intercept design.
 
-        y : ndarray of shape (n_samples, 2 (survival time, event indicator))
-            Target.
+        y : ndarray of shape (N_eff, 1)
+            Product-weighted log-time response. N_eff is the sum of the
+            retained row counts over target datasets.
 
         dense_sample_size : a list
             The remaining effective sample size of each dataset.
@@ -166,7 +169,7 @@ class LWGAL():
             Fitted estimator.
         """
         assert X.shape[1] == p * M, \
-            'The row number of `X` must be the same as `p * M` '
+            'The column number of `X` must be the same as `p * M` '
         w, b = np.matrix(np.zeros((M * p, 1))), np.matrix(np.zeros(M)).reshape(-1, 1)
         r = y
         r_old, norm_old = r, np.Inf
@@ -203,6 +206,7 @@ class LWGAL():
                 for i in range(M):
                     Pri += np.linalg.norm(P_col[i][cov] @ r_cov[int(np.sum(dense_sample_size[:i])): int(np.sum(dense_sample_size[:i+1]))], ord=2)**2
                     XiTri[i, :] = Assit[i][cov] * r_cov[int(np.sum(dense_sample_size[:i])): int(np.sum(dense_sample_size[:i+1]))]
+                # Apply the group shrinkage rule to all M coefficients.
                 Pri = np.sqrt(Pri)
                 if Pri < self.lamd / 2:
                     w[cov_group] = np.matrix(np.zeros(M)).reshape(-1, 1)
@@ -212,12 +216,14 @@ class LWGAL():
                 r = r_cov - X[:, cov_group] * w[cov_group]
                 norm += np.linalg.norm(X[:, cov_group] * w[cov_group], ord=2)
 
+            # Update the unpenalized dataset-specific intercepts and residual.
             r_b = r + X_b * b
             b = np.linalg.pinv(X_b.T @ X_b) * (X_b.T @ (y - X @ w))
             r = r_b - X_b * b
+            # Compare successive values of the implemented objective function.
             delta_old = np.linalg.norm(r_old, ord=2) ** 2 + self.lamd * norm_old
             delta = np.linalg.norm(r, ord=2) ** 2 + self.lamd * norm
-            if abs(delta_old - delta) / delta_old < self.tol or it > self.max_iter:
+            if abs(delta_old - delta) < self.tol or it >= self.max_iter:
                 break
             else:
                 r_old, norm_old = r, norm
@@ -236,21 +242,22 @@ class LWGAL():
 
     def fit(self, X, y, Aerfa, datasets, p, M):
         """
-        training model.
+        Fit LWGAL to survival data.
 
         Parameters
         ----------
         X : ndarray of shape (n_samples, n_features + 1 (dataset label))
             Data.
 
-        y : ndarray of shape (n_samples, 2 (survival time, event indicator))
+        y : ndarray of shape (n_samples, 2)  # event indicator, survival time
             Target.
 
-        Aerfa : ndarray of shape (n_datasets, n_datasets)
-            weight matrix.
+        Aerfa : pandas.DataFrame of shape (M, M)
+            Kernel weight matrix; rows are source datasets and columns are
+            target datasets, with matching dataset labels.
 
-        datasets : ndarray of shape (n_dataset, 1)
-            The sample size of each dataset.
+        datasets : pandas.Series of length M
+            Dataset sample counts.
 
         p : a const
             Number of variables.
@@ -265,10 +272,8 @@ class LWGAL():
 
         Notes
         -----
-        Block coordinate descent is an algorithm that only one axis direction is
-        optimized in each iteration and the values of other axes are fixed,
-        so that the multi-variable optimization problem becomes a univariate
-        optimization problem.
+        Block coordinate descent updates one group of regression coefficients
+        at a time while holding the remaining groups fixed.
 
         In order to improve the calculation speed, some matrices that need to
          be reused are calculated in advance.
@@ -294,8 +299,8 @@ class LWGAL():
 
         elif sum(sum(np.triu(Aerfa, 1))) == 0:
             warnings.warn(
-                "With h<np.min(distance), You are advised to use Lasso for "
-                "each dataset",
+                "With h<np.min(distance), no cross-dataset information borrowing is involved."
+                "The proposed method reduces to GPAL",
                 stacklevel=2,
             )
 
@@ -317,23 +322,24 @@ class LWGAL():
 
     def predict(self, X, loc, p):
         """
-        Prediction
+        Predict survival time for a specified target dataset.
 
         Parameter
         ----------------
-        X : ndarray of shape (n_samples, n_features + 1 (dataset label))
-            Data.
+        X : ndarray of shape (n_samples, p + 1)
+            Numeric covariates followed by a column of ones (intercept);
+            do not include the dataset label.
 
-        loc : a const
-            Dataset label.
+        loc : int
+            Zero-based dataset position in the fitted weight matrix.
 
         p : a const
             Number of covariates.
 
         Returns
         ---------------
-        :returns: ndarray of (n_m_sample,)
-            Predict result.
+        :returns: ndarray of shape (n_samples, 1)
+            Predicted time.
         """
         W = np.vstack((self.coef_[loc*p: (loc+1)*p, :], self.intercept_[loc]))
         return np.exp(np.array(X @ W)).reshape(-1, 1)

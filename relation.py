@@ -1,36 +1,38 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Created on 2025/10/24 9:19
+Created on 2026/12/15 20:11
 @Author  : Tengdi Zheng
 @File    : relation.py
 """
 
-from util import *
+import numpy as np
+import pandas as pd
+from util import AR, AL, GWAL, Kaplan_Meier_weight, add_intercept, split_normalize_data, e
 import warnings
 warnings.filterwarnings("ignore")
 
 def Training_model(model, X_train, y_train, threshold):
     """
-    A framework of model.
+    Fit the named baseline model.
 
     Parameter
     ----------------
     model : selected model.
 
-    X_train : ndarray of shape (n_train_samples, n_features + 1 (dataset label))
-        Data.
+    X_train : ndarray of shape (n_train_samples, p)
+        Numeric covariates without the dataset label or intercept.
 
-    y_train : ndarray of shape (n_train_samples, 2 (survival time, event indicator))
-        Target.
+    y_train : ndarray of shape (n_train_samples, 2)
+        Event indicators followed by survival times.
 
     threshold : a const
         A compressibility factor.
 
     Returns
     ---------------
-    :returns: ndarray of (1, n_features)
-        Coefficient estimates under the corresponding model.
+    :returns: ndarray of shape (p + 1,)
+        Coefficients followed by the intercept.
     """
     coef, intercept = eval(model)(X_train, y_train, threshold)
     W = np.hstack((coef, intercept))
@@ -38,17 +40,17 @@ def Training_model(model, X_train, y_train, threshold):
 
 def w_mse(y_true, y_pred, event_observed):
     """
-    Calculate the weighted prediction loss.
+    Calculate the KM-weighted mean squared prediction loss.
 
     Parameter
     ----------------
-    y_true : ndarray of shape (n_test_samples, 1)
-        Original survival time.
+    y_true : ndarray of shape (n_test_samples, )
+        Observed response on the scale used for evaluation.
 
-    y_pred : ndarray of shape (n_test_samples, 1)
-        Predict survival time.
+    y_pred : ndarray of shape (n_test_samples, )
+        Predicted response on the same scale as y_true.
 
-    event_observed : ndarray of shape (n_test_samples, 1)
+    event_observed : ndarray of shape (n_test_samples, )
         The event indicator.
 
     Returns
@@ -62,28 +64,29 @@ def w_mse(y_true, y_pred, event_observed):
     w_mse = np.mean(KMw * squared_errors)
     return w_mse
 
-def Relationship_matrix(data, alpha=0.5, theta=0.2, threshold=0.001):
+def Relationship_matrix(data, alpha=1, theta=0.3, threshold=0.001):
     """
-    Calculate the relationship matrix between the datasets.
+    Calculate symmetric inter-dataset relationships using cross-prediction.
 
     Parameter
     ----------------
-    data : ndarray of shape (n_samples, n_features + 3 (dataset label, survival time, event indicator))
-        Data.
+    data : pandas.DataFrame of shape (n_samples, p + 3)
+        Columns: dataset label, p common covariates, event indicator, time.
+        The label column must be named dataset.
 
     alpha : a const
         Scaling parameter.
 
     theta : a const
-        Small threshold to truncate small relationship.
+        Parameter for off-diagonal normalization and truncation of weak relationships.
 
     threshold : a const
         Small threshold to truncate small coefficient estimate.
 
     Returns
     ---------------
-    :returns:  ndarray of shape (n_datasets, n_datasets)
-        Inter-dataset relationship.
+    :returns: pandas.DataFrame of shape (M, M)
+        Normalized and truncated relationships, with dataset names as labels.
     """
     loss = {}
     for label, data_group in data.groupby(by='dataset'):
@@ -110,6 +113,7 @@ def Relationship_matrix(data, alpha=0.5, theta=0.2, threshold=0.001):
             if i != j:
                 rel_matrix[i, j] = e(((loss_matrix[j, i] - loss_matrix[i, i]) / loss_matrix[i, i]) +
                                      ((loss_matrix[i, j] - loss_matrix[j, j]) / loss_matrix[j, j]), alpha)
+
     np.fill_diagonal(rel_matrix, 0)
     rel_matrix = rel_matrix / (rel_matrix.max() * (1 + theta))
     rel_matrix = np.where(rel_matrix < theta, 0, rel_matrix)

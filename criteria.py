@@ -1,7 +1,7 @@
 #!/usr/bin/env python 
 # -*- coding: utf-8 -*-
 """
-Created on 2025/9/6 10:07
+Created on 2026/12/15 19:16
 @Author  : Tengdi Zheng
 @File    : criteria.py
 """
@@ -15,55 +15,59 @@ class Criteria():
             MSE = None,
             TP = None,
             Total = None,
-            Tpr = None,
-            Fpr = None
     ):
         """
-        Evaluation criteria calculation.
+        Evaluation criteria for coefficient estimation and variable selection.
+        Coefficient matrices are organized by dataset (rows) and covariate
+        (columns); the true matrix includes the intercept as its last column.
         :param MAB: mean absolute error
         :param MSE: mean squared error
         :param TP: true positives
         :param Total: model size
-        :param Tpr: true positive rate
-        :param Fpr: false positive rate
         """
         self.MAB = MAB
         self.MSE = MSE
         self.TP = TP
         self.Total = Total
-        self.Tpr = Tpr
-        self.Fpr = Fpr
 
     def MAB_process(self, estimator, intercept, true):
         """
-        The calculation of MAB.
+        Calculate mean absolute error (MAE).
+        The error is averaged over all coefficient and intercept entries.
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
-        intercept : the intercept estimates
+        intercept : ndarray
+            Estimated dataset-specific intercepts.
 
-        true : coefficient truth value
+        true : ndarray of shape (M, p + 1)
+            True coefficients, with intercepts in the final column.
 
         Returns
         -------
         :returns:  the MAB loss
         """
+        # Include the intercept when evaluating coefficient estimation.
         estimator = np.hstack((estimator, intercept.reshape(-1,1)))
         return np.mean(np.abs(estimator - true))
 
     def MSE_process(self, estimator, intercept, true):
         """
-        The calculation of MSE.
+        Calculate mean squared error over all coefficient and intercept entries.
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
-        intercept : the intercept estimates
+        intercept : ndarray
+            Estimated dataset-specific intercepts.
 
-        true : coefficient truth value
+        true : ndarray of shape (M, p + 1)
+            True coefficients, with intercepts in the final column.
 
         Returns
         -------
@@ -74,13 +78,15 @@ class Criteria():
 
     def TP_process(self, estimator, beta):
         """
-        The calculation of TP.
+        Count true-positive dataset–covariate entries (excluding intercepts).
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
-        beta : coefficient truth value
+        beta : ndarray of shape (M, p + 1)
+            True coefficients; the last column is excluded for selection.
 
         Returns
         -------
@@ -88,29 +94,14 @@ class Criteria():
         """
         return ((beta[:,:-1] != 0) & (estimator != 0)).sum()
 
-    def TPR_process(self, estimator, beta):
-        """
-        The calculation of TPR.
-
-        Parameters
-        ----------
-        estimator : coefficient estimates
-
-        beta : coefficient truth value
-
-        Returns
-        -------
-        :returns:  the TPR result
-        """
-        return self.TP_process(estimator,beta) / (beta[:, :-1] != 0).sum()
-
     def Total_process(self, estimator):
         """
-        The calculation of MS.
+        Count selected dataset–covariate entries (model size, excluding intercepts).
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
         Returns
         -------
@@ -118,33 +109,20 @@ class Criteria():
         """
         return (estimator != 0).sum()
 
-    def FPR_process(self, estimator, beta):
-        """
-        The calculation of FPR.
-
-        Parameters
-        ----------
-        estimator : coefficient estimates
-
-        beta : coefficient truth value
-
-        Returns
-        -------
-        :returns:  the FPR result
-        """
-        return (self.Total_process(estimator)-self.TP_process(estimator,beta))/(beta[:,:-1] == 0).sum()
-
     def estimation_process(self, estimator, intercept, true):
         """
         Evaluation of coefficient estimation results.
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
-        intercept : the intercept estimates
+        intercept : ndarray
+            Estimated dataset-specific intercepts.
 
-        true : coefficient truth value
+        true : ndarray of shape (M, p + 1)
+            True coefficients, with intercepts in the final column.
 
         Returns
         -------
@@ -160,19 +138,19 @@ class Criteria():
 
         Parameters
         ----------
-        estimator : coefficient estimates
+        estimator : ndarray of shape (M, p)
+            Estimated regression coefficients.
 
-        beta : coefficient truth value
+        beta : ndarray of shape (M, p + 1)
+            True coefficients; the last column is excluded for selection.
 
         Returns
         -------
-        :returns:  [TP, MS, TPR, FPR]
+        :returns:  [TP, MS]
         """
         tp = self.TP_process(estimator, beta)
         total = self.Total_process(estimator)
-        tpr = self.TPR_process(estimator,beta)
-        fpr = self.FPR_process(estimator,beta)
-        return [tp, total, tpr, fpr]
+        return [tp, total]
 
 
 
