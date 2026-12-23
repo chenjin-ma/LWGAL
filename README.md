@@ -14,7 +14,7 @@ The main Python scripts and their corresponding functionalities are described be
 - `sim.py`: Conducts simulation studies, including hyperparameter selection, model fitting, performance evaluation, and result saving.
 - `util.py`: Provides auxiliary functions for Kaplan–Meier weighting, kernel weighting, data preprocessing, and alternative AFT methods.
 
-The simulation driver includes AFT-Ridge (AR), AFT-Lasso (AL), group-penalized AFT-Lasso (GPAL), the magnitude-based penalized comparator (MPC), locally weighted AFT-Lasso (GWAL), and the proposed LWGAL method (Proposed). The candidate values of the hyperparameters for each method are provided in Table S1 of the Supporting Material.
+The simulation driver includes AFT-Ridge (AR), AFT-Lasso (AL), Group AFT-Lasso (GPAL), Magnitude-based Pan-Cancer integration (MPC), Geographically weighted AFT-Lasso (GWAL) and the proposed LWGAL method (Proposed). The candidate values of the hyperparameters for each method are provided in Table S1 of the Supporting Material.
 
 ## 2. Software Requirements
 
